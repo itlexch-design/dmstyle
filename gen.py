@@ -77,3 +77,62 @@ static void StyleKey(CAShapeLayer *k, CATextLayer *l, NSString *text, BOOL full)
     if (!ic) return;
     if (!icon) {
         icon = [
+            icon = [CAShapeLayer layer]; icon.name = @"dmx_icon";
+        CGPathRef p = MakeIconPath(ic); icon.path = p; CGPathRelease(p);
+        icon.bounds = CGRectMake(0, 0, 24, 24); icon.anchorPoint = CGPointMake(0.5, 0.5);
+        icon.strokeColor = UIColor.whiteColor.CGColor; icon.lineWidth = 1.8;
+        icon.lineCap = kCALineCapRound; icon.lineJoin = kCALineJoinRound;
+        icon.fillColor = ic->fill ? UIColor.whiteColor.CGColor : nil;
+        [k addSublayer:icon];
+    }
+    CGFloat sc = (bb.size.width * 0.5) / 24.0;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    icon.position = CGPointMake(CGRectGetMidX(bb), CGRectGetMidY(bb));
+    icon.transform = CATransform3DMakeScale(sc, sc, 1);
+    [CATransaction commit];
+}
+
+static void DmRestyle(id pad, BOOL full) {
+    Class cls = [pad class];
+    Ivar ik = class_getInstanceVariable(cls, "_key"), il = class_getInstanceVariable(cls, "_label");
+    if (!ik || !il) return;
+    char *base = (char *)(__bridge void *)pad;
+    void **keys = (void **)(base + ivar_getOffset(ik));
+    void **labs = (void **)(base + ivar_getOffset(il));
+    for (int i = 0; i < 16; i++) {
+        CAShapeLayer *k = (__bridge CAShapeLayer *)keys[i]; CATextLayer *l = (__bridge CATextLayer *)labs[i];
+        if (!k) continue;
+        NSString *t = l ? LabelText(l) : nil;
+        if (!gLogged) {
+            CGRect bb = k.path ? CGPathGetBoundingBox(k.path) : CGRectZero;
+            DmAppendLog([NSString stringWithFormat:@"key[%d] label=%@ bbox=%@ hidden=%d", i, t ?: @"(nil)", NSStringFromCGRect(bb), k.hidden]);
+        }
+        StyleKey(k, l, t, full);
+    }
+    Ivar ir = class_getInstanceVariable(cls, "_ring"), in_ = class_getInstanceVariable(cls, "_knob");
+    CAShapeLayer *ring = ir ? object_getIvar(pad, ir) : nil, *knob = in_ ? object_getIvar(pad, in_) : nil;
+    if (ring) { ring.strokeColor = Hex(0xaab2c0).CGColor; ring.lineWidth = MAX(ring.lineWidth, 3); }
+    if (knob) { knob.strokeColor = Hex(0xf39a2a).CGColor; knob.lineWidth = MAX(knob.lineWidth, 4); if (full) knob.fillColor = Hex(0x262b3c).CGColor; }
+    if (!gLogged) { DmAppendLog(@"-- styled once; send this file back if buttons look wrong --"); gLogged = YES; }
+}
+
+static void (*o_layout)(id, SEL);
+static void n_layout(id self, SEL _cmd) { o_layout(self, _cmd); DmRestyle(self, YES); }
+static void (*o_refresh)(id, SEL);
+static void n_refresh(id self, SEL _cmd) { o_refresh(self, _cmd); DmRestyle(self, NO); }
+
+static void DmInstall(void) {
+    Class c = NSClassFromString(@"DmGamepad");
+    if (!c) { DmAppendLog(@"DmGamepad class not found"); return; }
+    Method m1 = class_getInstanceMethod(c, @selector(layoutSubviews));
+    Method m2 = class_getInstanceMethod(c, NSSelectorFromString(@"refresh"));
+    if (m1) { o_layout = (void *)method_getImplementation(m1); method_setImplementation(m1, (IMP)n_layout); }
+    if (m2) { o_refresh = (void *)method_getImplementation(m2); method_setImplementation(m2, (IMP)n_refresh); }
+    DmAppendLog([NSString stringWithFormat:@"DmStyle installed (layoutSubviews=%d refresh=%d)", m1 != NULL, m2 != NULL]);
+}
+
+__attribute__((constructor)) static void DmStyleInit(void) {
+    if ([[NSFileManager defaultManager] fileExistsAtPath:[DmDocs() stringByAppendingPathComponent:@"dmstyle_off.txt"]]) return;
+    if (NSClassFromString(@"DmGamepad")) DmInstall();
+    else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DmInstall(); });
+}
