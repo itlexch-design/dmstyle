@@ -1,0 +1,12 @@
+name: build-dylib
+on: [workflow_dispatch, push]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: chmod +x build.sh && ./build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DmStyle-dylib
+          path: DmStyle.dylib
